@@ -8,7 +8,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-01T00:44:52.79616Z"
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -98,8 +98,8 @@ wheels = [
 
 [[package]]
 name = "id-manager"
-version = "0.1.0"
-source = { git = "https://github.com/ry-yoshida-dev/IDManager.git#1913a6fcc28d78382917e00baa707236d8ee63be" }
+version = "0.2.0"
+source = { git = "https://github.com/ry-yoshida-dev/IDManager.git#8b660bdcceb4ac2a274e54e628a0b43e6977b18a" }
 
 [[package]]
 name = "iniconfig"

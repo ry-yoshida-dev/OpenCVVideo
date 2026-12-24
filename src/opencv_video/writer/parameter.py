@@ -66,7 +66,7 @@ class VideoWriterParameters:
         """
         if self.id_manager is None:
             return ""
-        time = self.id_manager.next_id
+        time = self.id_manager.next_id()
         return f"Frame: {time}"
 
     def initialize_writer(
