@@ -99,7 +99,7 @@ wheels = [
 [[package]]
 name = "id-manager"
 version = "0.2.0"
-source = { git = "https://github.com/ry-yoshida-dev/IDManager.git#8b660bdcceb4ac2a274e54e628a0b43e6977b18a" }
+source = { git = "https://github.com/ry-yoshida-dev/IDManager.git?rev=main#8b660bdcceb4ac2a274e54e628a0b43e6977b18a" }
 
 [[package]]
 name = "iniconfig"
@@ -512,7 +512,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "id-manager", git = "https://github.com/ry-yoshida-dev/IDManager.git" },
+    { name = "id-manager", git = "https://github.com/ry-yoshida-dev/IDManager.git?rev=main" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
     { name = "typing-extensions", specifier = ">=4.12" },
