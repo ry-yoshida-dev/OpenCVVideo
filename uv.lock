@@ -8,7 +8,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-19T12:29:51.406065Z"
+exclude-newer = "2026-12-19T12:29:52.489336Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -499,7 +499,7 @@ wheels = [
 
 [[package]]
 name = "opencv-video"
-version = "0.0.1"
+version = "0.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "id-manager" },
