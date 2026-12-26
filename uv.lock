@@ -8,8 +8,11 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-19T12:29:51.406065Z"
 exclude-newer-span = "P7D"
+
+[options.exclude-newer-package]
+id-manager = false
 
 [[package]]
 name = "ast-serialize"
@@ -99,7 +102,11 @@ wheels = [
 [[package]]
 name = "id-manager"
 version = "0.2.0"
-source = { git = "https://github.com/ry-yoshida-dev/IDManager.git#8b660bdcceb4ac2a274e54e628a0b43e6977b18a" }
+source = { registry = "https://ry-yoshida-dev.github.io/python-index/simple/" }
+sdist = { url = "https://github.com/ry-yoshida-dev/IDManager/releases/download/v0.2.0/id_manager-0.2.0.tar.gz", hash = "sha256:24e1250df20d17d48e00009ddce02f5f73fafded241df3dfab95baac7ac733f9" }
+wheels = [
+    { url = "https://github.com/ry-yoshida-dev/IDManager/releases/download/v0.2.0/id_manager-0.2.0-py3-none-any.whl", hash = "sha256:0a26582a2a74447fc7944fd0f9a5a0ab8717e8024ec964417390d67f61190ec5" },
+]
 
 [[package]]
 name = "iniconfig"
@@ -512,7 +519,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "id-manager", git = "https://github.com/ry-yoshida-dev/IDManager.git" },
+    { name = "id-manager", specifier = ">=0.2.0", index = "https://ry-yoshida-dev.github.io/python-index/simple/" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
     { name = "typing-extensions", specifier = ">=4.12" },
