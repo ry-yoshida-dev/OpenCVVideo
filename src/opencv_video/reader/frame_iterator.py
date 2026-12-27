@@ -6,7 +6,7 @@ import cv2
 from typing_extensions import override
 
 from ..types import BGRFrame
-from .iteration_source import IterationSource
+from .iteration_settings import FrameIterationSettings
 from .utils import cap_position_after_read
 
 
@@ -19,13 +19,13 @@ class VideoFrameIterator(Iterator[BGRFrame]):
 
     def __init__(
         self,
-        reader: IterationSource,
+        reader: FrameIterationSettings,
         read_valid_frame: Callable[
             [cv2.VideoCapture, int, int | None],
             tuple[bool, BGRFrame | None],
         ],
     ) -> None:
-        self.reader: IterationSource = reader
+        self.reader: FrameIterationSettings = reader
         self._read_valid_frame: Callable[
             [cv2.VideoCapture, int, int | None],
             tuple[bool, BGRFrame | None],
