@@ -1,7 +1,7 @@
 from typing import Protocol
 
 
-class IterationSource(Protocol):
+class FrameIterationSettings(Protocol):
     """
     Reader settings that a frame iterator needs to walk through a video.
 
