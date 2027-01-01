@@ -205,3 +205,91 @@ def test_extract_frame_read_past_the_end_raises(make_video: VideoFactory) -> Non
         assert_frame_id(reader.extract_frame(3), 3)
         with pytest.raises(ValueError, match="frame 8"):
             _ = reader.extract_frame(8)
+
+
+@pytest.mark.parametrize("is_iterating", [False, True])
+def test_skip_stops_after_the_last_frame(
+    make_video: VideoFactory, is_iterating: bool
+) -> None:
+    with VideoReader(str(make_video("short.mp4", 3))) as reader:
+        if is_iterating:
+            _ = iter(reader)
+        for _ in range(3):
+            assert not reader.is_reach_end_of_video
+            reader.skip()
+        assert reader.is_reach_end_of_video
+        for _ in range(2):
+            with pytest.raises(StopIteration):
+                reader.skip()
+
+
+@pytest.mark.parametrize("is_iterating", [False, True])
+def test_end_is_reached_with_the_last_frame(
+    make_video: VideoFactory, is_iterating: bool
+) -> None:
+    with VideoReader(str(make_video("short.mp4", 3))) as reader:
+        if is_iterating:
+            _ = iter(reader)
+        for is_last in (False, False, True):
+            _ = next(reader)
+            assert reader.is_reach_end_of_video == is_last
+
+
+def test_queue_reaches_the_end_with_the_last_frame(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 3)
+    with VideoReader(str(path), use_queue=True) as reader:
+        flags = [reader.is_reach_end_of_video for _ in reader]
+        assert flags == [False, False, True]
+        assert reader.is_reach_end_of_video
+
+
+def test_extract_frame_does_not_disturb_next(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 12)
+    with VideoReader(str(path)) as reader:
+        assert_frame_id(next(reader), 0)
+        assert_frame_id(reader.extract_frame(5), 5)
+        assert_frame_id(next(reader), 1)
+        assert_frame_id(next(reader), 2)
+        # Reading moved the capture since the last extraction.
+        assert_frame_id(reader.extract_frame(7), 7)
+        assert_frame_id(reader.extract_frame(3), 3)
+        assert_frame_id(next(reader), 3)
+
+
+@pytest.mark.parametrize("use_queue", [False, True])
+@pytest.mark.parametrize("claimed_count", [0, -1, 3, 9])
+def test_iteration_reads_every_frame_despite_a_wrong_frame_count(
+    make_video: VideoFactory, claimed_count: int, use_queue: bool
+) -> None:
+    path = make_video("video.mp4", 6)
+    with VideoReader(str(path), use_queue=use_queue) as reader:
+        reader.total_frame = claimed_count
+        assert sum(1 for _ in reader) == 6
+        assert reader.is_reach_end_of_video
+
+
+def test_skip_ends_without_a_frame_count(make_video: VideoFactory) -> None:
+    with VideoReader(str(make_video("video.mp4", 4))) as reader:
+        reader.total_frame = 0
+        for _ in range(4):
+            reader.skip()
+        with pytest.raises(StopIteration):
+            reader.skip()
+
+
+@pytest.mark.parametrize("use_queue", [False, True])
+def test_next_keeps_raising_after_the_end(
+    make_video: VideoFactory, use_queue: bool
+) -> None:
+    path = make_video("video.mp4", 2)
+    with VideoReader(str(path), use_queue=use_queue) as reader:
+        assert len(list(reader)) == 2
+        for _ in range(3):
+            with pytest.raises(StopIteration):
+                _ = next(reader)
+
+
+def test_negative_frame_cannot_be_extracted(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 3)
+    with VideoReader(str(path)) as reader, pytest.raises(ValueError, match="frame -1"):
+        _ = reader.extract_frame(-1)

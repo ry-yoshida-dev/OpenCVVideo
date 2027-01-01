@@ -13,6 +13,8 @@ class FrameIterationSettings(Protocol):
         The frame number to start reading from.
     freq : int
         The step size for frame iteration.
+    freq_th : int
+        The largest step reached by reading on; above it, every frame is sought.
     total_frame : int
         The total number of frames in the video.
     """
@@ -20,4 +22,5 @@ class FrameIterationSettings(Protocol):
     video_path: str
     iter_start_frame: int
     freq: int
+    freq_th: int
     total_frame: int
