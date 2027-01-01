@@ -5,14 +5,17 @@ import numpy as np
 import pytest
 
 from opencv_video import (
+    BGRFrame,
     StopCriteria,
     VideoCombinator,
     VideoCombinatorParameters,
     VideoReader,
+    VideoWriter,
     VideoWriterParameters,
+    as_bgr_frame,
 )
 
-from .conftest import FRAME_HEIGHT, FRAME_WIDTH, VideoFactory
+from .conftest import FRAME_HEIGHT, FRAME_WIDTH, VideoFactory, gray_level
 
 
 def combine(
@@ -106,3 +109,85 @@ def test_parameters_reject_invalid_values(
 ) -> None:
     with pytest.raises(ValueError):
         _ = create()
+
+
+def mean_level(cell: BGRFrame) -> float:
+    return float(np.mean(cell, dtype=np.float64))
+
+
+def write_gray_video(path: Path, level: int, frame_count: int) -> Path:
+    with VideoWriter(str(path), VideoWriterParameters(fps=10)) as writer:
+        for _ in range(frame_count):
+            writer.write(np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), level, dtype=np.uint8))
+    return path
+
+
+def test_inputs_fill_the_grid_row_by_row(tmp_path: Path) -> None:
+    paths = [
+        write_gray_video(tmp_path / f"{level}.mp4", level, 1)
+        for level in (60, 120, 180)
+    ]
+    output_path = tmp_path / "grid.mp4"
+    params = VideoCombinatorParameters(rows=2, image_shape=(FRAME_HEIGHT, FRAME_WIDTH))
+    _ = combine(paths, output_path, params)
+    with VideoReader(str(output_path)) as reader:
+        frame = reader.extract_frame(0)
+    upper, lower = frame[:FRAME_HEIGHT], frame[FRAME_HEIGHT:]
+    cells = [
+        upper[:, :FRAME_WIDTH],
+        upper[:, FRAME_WIDTH:],
+        lower[:, :FRAME_WIDTH],
+        lower[:, FRAME_WIDTH:],
+    ]
+    levels = [mean_level(cell) for cell in cells]
+    np.testing.assert_allclose(levels, [60, 120, 180, 0], atol=8)
+
+
+def test_finished_input_turns_black(tmp_path: Path) -> None:
+    paths = [
+        write_gray_video(tmp_path / "short.mp4", 200, 1),
+        write_gray_video(tmp_path / "long.mp4", 200, 3),
+    ]
+    output_path = tmp_path / "grid.mp4"
+    params = VideoCombinatorParameters(
+        rows=1,
+        image_shape=(FRAME_HEIGHT, FRAME_WIDTH),
+        stop_criteria=StopCriteria.LONGEST_VIDEO_END,
+    )
+    assert combine(paths, output_path, params) == 3
+    with VideoReader(str(output_path)) as reader:
+        frame = reader.extract_frame(2)
+    assert mean_level(frame[:, :FRAME_WIDTH]) < 15
+    assert mean_level(frame[:, FRAME_WIDTH:]) > 185
+
+
+def test_start_frame_and_step_select_the_input_frames(
+    make_video: VideoFactory, tmp_path: Path
+) -> None:
+    output_path = tmp_path / "grid.mp4"
+    params = VideoCombinatorParameters(
+        rows=1, image_shape=(FRAME_HEIGHT, FRAME_WIDTH), iter_start_frame=1, freq=3
+    )
+    assert combine([make_video("a.mp4", 9)], output_path, params) == 3
+    with VideoReader(str(output_path)) as reader:
+        levels = [mean_level(frame) for frame in reader]
+    np.testing.assert_allclose(
+        levels, [gray_level(1), gray_level(4), gray_level(7)], atol=8
+    )
+
+
+def test_letterbox_scales_down_a_tall_image_with_gray_sides() -> None:
+    image = np.full((80, 20, 3), 255, dtype=np.uint8)
+    resized, ratio = VideoCombinator.letterbox_resize(image, (40, 50))
+    assert ratio == 0.5
+    assert resized.shape == (40, 50, 3)
+    np.testing.assert_array_equal(resized[:, 20:30], 255)
+    np.testing.assert_array_equal(resized[:, :20], 114)
+    np.testing.assert_array_equal(resized[:, 30:], 114)
+
+
+def test_letterbox_returns_an_image_of_the_target_shape_unchanged() -> None:
+    image = np.arange(4 * 5 * 3, dtype=np.uint8).reshape(4, 5, 3)
+    resized, ratio = VideoCombinator.letterbox_resize(as_bgr_frame(image), (4, 5))
+    assert ratio == 1.0
+    np.testing.assert_array_equal(resized, image)

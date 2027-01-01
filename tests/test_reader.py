@@ -103,3 +103,105 @@ def test_skip_advances_without_returning_frame(make_video: VideoFactory) -> None
         reader.skip()
         assert_frame_id(next(iterator), 2)
         assert reader.frame_id == 2
+
+
+def test_file_that_is_no_video_raises(tmp_path: Path) -> None:
+    path = tmp_path / "text.mp4"
+    _ = path.write_text("not a video")
+    with pytest.raises(ValueError, match="Failed to open"):
+        _ = VideoReader(str(path))
+
+
+def test_next_without_iter_reads_from_the_start(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 6)
+    with VideoReader(str(path), iter_start_frame=1, freq=2) as reader:
+        for frame_id in (1, 3, 5):
+            assert_frame_id(next(reader), frame_id)
+            assert reader.frame_id == frame_id
+        with pytest.raises(StopIteration):
+            _ = next(reader)
+
+
+def test_skip_without_iter_moves_by_one_step(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 8)
+    with VideoReader(str(path), freq=2) as reader:
+        reader.skip()
+        assert_frame_id(next(reader), 2)
+        reader.skip()
+        assert_frame_id(next(reader), 6)
+
+
+def test_next_on_the_reader_moves_the_running_iteration(
+    make_video: VideoFactory,
+) -> None:
+    path = make_video("video.mp4", 4)
+    with VideoReader(str(path)) as reader:
+        iterator = iter(reader)
+        assert reader.frame_id == -1
+        assert_frame_id(next(iterator), 0)
+        assert_frame_id(next(reader), 1)
+        assert_frame_id(next(iterator), 2)
+        assert reader.frame_id == 2
+
+
+def test_iteration_stops_after_release(make_video: VideoFactory) -> None:
+    reader = VideoReader(str(make_video("video.mp4", 4)))
+    iterator = iter(reader)
+    _ = next(iterator)
+    reader.release()
+    with pytest.raises(StopIteration):
+        _ = next(iterator)
+
+
+def test_queue_iteration_restarts_from_the_first_frame(
+    make_video: VideoFactory,
+) -> None:
+    path = make_video("video.mp4", 6)
+    with VideoReader(
+        str(path), iter_start_frame=1, use_queue=True, queue_size=1
+    ) as reader:
+        for _ in range(2):
+            frames = list(reader)
+            assert len(frames) == 5
+            for frame_id, frame in zip(range(1, 6), frames, strict=True):
+                assert_frame_id(frame, frame_id)
+
+
+def test_queue_skip_drops_one_frame(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 5)
+    with VideoReader(str(path), use_queue=True) as reader:
+        iterator = iter(reader)
+        reader.skip()
+        assert_frame_id(next(iterator), 1)
+        assert reader.frame_id == 1
+        assert len(list(iterator)) == 5
+
+
+def test_extract_frame_during_queue_iteration_keeps_the_position(
+    make_video: VideoFactory,
+) -> None:
+    path = make_video("video.mp4", 10)
+    with VideoReader(str(path), use_queue=True, queue_size=1) as reader:
+        iterator = iter(reader)
+        assert_frame_id(next(iterator), 0)
+        assert_frame_id(reader.extract_frame(7), 7)
+        with pytest.raises(ValueError, match="frame 50"):
+            _ = reader.extract_frame(50)
+        for frame_id in range(1, 10):
+            assert_frame_id(next(iterator), frame_id)
+
+
+def test_extract_frame_far_forward_and_twice(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 30)
+    with VideoReader(str(path)) as reader:
+        # Near targets are read, far ones are sought, and both must land exactly.
+        for frame_id in (0, 29, 3, 23, 24, 24, 2, 23):
+            assert_frame_id(reader.extract_frame(frame_id), frame_id)
+
+
+def test_extract_frame_read_past_the_end_raises(make_video: VideoFactory) -> None:
+    path = make_video("video.mp4", 5)
+    with VideoReader(str(path)) as reader:
+        assert_frame_id(reader.extract_frame(3), 3)
+        with pytest.raises(ValueError, match="frame 8"):
+            _ = reader.extract_frame(8)
