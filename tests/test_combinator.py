@@ -97,6 +97,16 @@ def test_letterbox_resize_keeps_aspect_ratio() -> None:
     assert not resized[25:].any()
 
 
+@pytest.mark.parametrize("shape", [(1, 1000, 3), (1000, 1, 3)])
+def test_letterbox_keeps_one_pixel_of_an_extreme_ratio(
+    shape: tuple[int, int, int],
+) -> None:
+    image = np.full(shape, 255, dtype=np.uint8)
+    resized, _ = VideoCombinator.letterbox_resize(image, (10, 10), color=(0, 0, 0))
+    assert resized.shape == (10, 10, 3)
+    assert np.count_nonzero(resized[:, :, 0]) == 10
+
+
 def test_empty_video_paths_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         _ = VideoCombinator(

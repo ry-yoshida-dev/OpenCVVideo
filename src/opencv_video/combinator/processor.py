@@ -269,7 +269,9 @@ class VideoCombinator:
 
         new_h, new_w = new_shape
         ratio = min(new_w / original_w, new_h / original_h)
-        resized_w, resized_h = int(original_w * ratio), int(original_h * ratio)
+        # An extreme aspect ratio would otherwise round one side to zero pixels.
+        resized_w = max(1, int(original_w * ratio))
+        resized_h = max(1, int(original_h * ratio))
         resized_img = as_bgr_frame(
             cv2.resize(img, (resized_w, resized_h), interpolation=cv2.INTER_CUBIC)
         )
