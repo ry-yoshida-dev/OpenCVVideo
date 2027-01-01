@@ -19,7 +19,8 @@ class VideoCombinatorParameters:
     iter_start_frame : int
         First frame index to read from each input video.
     end_frame : int
-        Maximum number of output frames to write; ``-1`` means no limit.
+        Maximum number of output frames to write; ``-1`` means no limit,
+        and ``0`` writes no video.
     freq : int
         Frame step when iterating each input video.
     """

@@ -221,7 +221,8 @@ class VideoCombinator:
             _ = iter(reader)
 
         frame_count = 0
-        while True:
+        end_frame = self.combinator_params.end_frame
+        while end_frame == -1 or frame_count < end_frame:
             canvas, frames_available, should_stop = self._process_frame_batch()
 
             # A stopped batch may be missing inputs, so it is not written.
@@ -230,12 +231,6 @@ class VideoCombinator:
 
             video_writer.write(canvas)
             frame_count += 1
-
-            if (
-                self.combinator_params.end_frame > 0
-                and frame_count >= self.combinator_params.end_frame
-            ):
-                break
 
         video_writer.release()
         for reader in self.video_readers:

@@ -63,6 +63,19 @@ def test_end_frame_limits_output(make_video: VideoFactory, tmp_path: Path) -> No
     assert combine(paths, tmp_path / "grid.mp4", params) == 2
 
 
+def test_end_frame_zero_writes_no_video(
+    make_video: VideoFactory, tmp_path: Path
+) -> None:
+    output_path = tmp_path / "grid.mp4"
+    VideoCombinator(
+        video_paths=[str(make_video("a.mp4", 3))],
+        output_path=str(output_path),
+        combinator_params=VideoCombinatorParameters(end_frame=0),
+        writer_params=VideoWriterParameters(),
+    ).combine_videos()
+    assert not output_path.exists()
+
+
 def test_grid_layout(make_video: VideoFactory, tmp_path: Path) -> None:
     paths = [make_video(f"{index}.mp4", 2) for index in range(3)]
     output_path = tmp_path / "grid.mp4"
