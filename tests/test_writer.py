@@ -88,5 +88,5 @@ def test_timestamp_is_drawn_only_when_enabled(
     with VideoReader(str(path)) as reader:
         frame = reader.extract_frame(0)
     # The white text stands on the baseline 40 pixels below the top.
-    assert (int(frame[20:45].max()) > 200) == is_timestamp_enabled
-    assert int(frame[60:].max()) < 50
+    assert bool(np.any(frame[20:45] > 200)) == is_timestamp_enabled
+    assert np.all(frame[60:] < 50)
