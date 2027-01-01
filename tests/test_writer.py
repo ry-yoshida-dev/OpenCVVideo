@@ -90,3 +90,15 @@ def test_timestamp_is_drawn_only_when_enabled(
     # The white text stands on the baseline 40 pixels below the top.
     assert bool(np.any(frame[20:45] > 200)) == is_timestamp_enabled
     assert np.all(frame[60:] < 50)
+
+
+@pytest.mark.parametrize("level", [0, 128, 255])
+def test_timestamp_is_readable_on_any_background(tmp_path: Path, level: int) -> None:
+    path = tmp_path / "output.avi"
+    params = VideoWriterParameters(codec=VideoCodec.MJPG, is_timestamp_enabled=True)
+    with VideoWriter(str(path), params) as writer:
+        writer.write(np.full((80, 200, 3), level, dtype=np.uint8))
+    with VideoReader(str(path)) as reader:
+        text = reader.extract_frame(0)[20:45]
+    assert text.max() > 200
+    assert text.min() < 55

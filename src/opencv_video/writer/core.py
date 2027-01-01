@@ -6,6 +6,7 @@ from typing import Self
 import cv2
 
 from ..types import BGRFrame
+from .outlined_text import OutlinedText
 from .parameter import VideoWriterParameters
 
 logger = logging.getLogger(__name__)
@@ -68,19 +69,7 @@ class VideoWriter:
 
         frame = image.copy() if self.params.is_timestamp_enabled else image
         if self.params.is_timestamp_enabled:
-            timestamp = self.params.get_timestamp()
-            _ = cv2.putText(
-                frame, timestamp, (30, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4
-            )
-            _ = cv2.putText(
-                frame,
-                timestamp,
-                (30, 40),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                (255, 255, 255),
-                2,
-            )
+            OutlinedText.draw(frame, self.params.get_timestamp())
         _ = self.writer.write(frame)
 
     def release(self) -> None:
