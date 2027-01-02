@@ -8,10 +8,12 @@ from types import TracebackType
 import cv2
 from typing_extensions import override
 
-from ..types import BGRFrame, as_bgr_frame
+from ..types import BGRFrame
 from .buffer import FrameBuffer
+from .frame_cursor import FrameCursor
 from .frame_iterator import VideoFrameIterator
-from .utils import EXTRACT_SEEK_THRESHOLD, cap_position_after_read
+from .positioned_capture import PositionedCapture
+from .utils import EXTRACT_SEEK_THRESHOLD
 
 
 @dataclass
@@ -43,13 +45,9 @@ class VideoReader:
     freq: int
         The step size for frame iteration.
     cap: cv2.VideoCapture
-        The video capture object.
-    _read_next_frame: Callable[[], tuple[bool, BGRFrame | None]]
-        The function to read the next frame.
+        The video capture object. Moving it directly disturbs the reader.
     total_frame: int
         The total number of frames in the video.
-    _next_frame_id: int
-        The current frame number.
     use_queue: bool
         If True, frames are prefetched in a background thread and consumed from a queue.
     queue_size: int
@@ -68,16 +66,12 @@ class VideoReader:
     queue_size: int = 2
 
     cap: cv2.VideoCapture = field(init=False)
-    _frame_reader_function: Callable[[], tuple[bool, BGRFrame | None]] = field(
-        init=False
-    )
     total_frame: int = field(init=False)
-    _next_frame_id: int = field(init=False)
+    _capture: PositionedCapture = field(init=False)
+    _cursor: FrameCursor = field(init=False)
     _buffer: FrameBuffer | None = field(init=False, default=None)
     _current_frame_id_queue: int | None = field(init=False, default=None)
     _current_iterator: VideoFrameIterator | None = field(init=False, default=None)
-    _last_cap_position: int | None = field(init=False, default=None)
-    _last_extract_position: int | None = field(init=False, default=None)
     _next_impl: Callable[[], BGRFrame] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -100,11 +94,10 @@ class VideoReader:
         if not self.cap.isOpened():
             raise ValueError(f"Error: Failed to open the video file: {self.video_path}")
 
-        self._frame_reader_function = self.define_frame_reader_function()
         self.total_frame = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        self._next_frame_id = self.iter_start_frame
+        self._capture = PositionedCapture(self.cap)
+        self._cursor = FrameCursor(self._capture, self)
         self._next_impl = self._next_from_cap
-        self._current_iterator = None
 
     def define_frame_reader_function(
         self,
@@ -112,79 +105,19 @@ class VideoReader:
         """
         Define the function to read the next frame.
 
-        Returns a bound callable that reads the next valid frame for self.cap at self._next_frame_id.
-        The actual strategy (seek per frame vs loop read) is inside _read_next_valid_frame.
+        Returns a bound callable that reads the next frame of self.cap without advancing.
 
         Returns
         -------
         Callable[[], tuple[bool, BGRFrame | None]]
             The function to read the next frame.
         """
-        return lambda: self._read_next_valid_frame(
-            self.cap, self._next_frame_id, current_cap_position=self._last_cap_position
-        )
 
-    def _read_next_valid_frame(
-        self,
-        cap: cv2.VideoCapture,
-        next_frame_id: int,
-        *,
-        current_cap_position: int | None = None,
-    ) -> tuple[bool, BGRFrame | None]:
-        """
-        Read the next valid frame at the given position (single responsibility: one logical frame).
+        def read_next_frame() -> tuple[bool, BGRFrame | None]:
+            frame = self._cursor.read_current()
+            return frame is not None, frame
 
-        When freq > freq_th: seek to next_frame_id and read once (efficient for large step).
-        When freq <= freq_th: seek only if cap is not already at the right position, then read
-        freq times (avoids one seek per frame for sequential iteration).
-
-        Parameters
-        ----------
-        cap : cv2.VideoCapture
-            The video capture to read from.
-        next_frame_id : int
-            The frame index of the logical "next" frame to return.
-        current_cap_position : int | None
-            Current frame index of cap (next frame to be read). If given and correct, seek is skipped.
-
-        Returns
-        -------
-        tuple[bool, BGRFrame | None]
-            (success, frame). Frame is None on failure.
-        """
-        if self.freq > self.freq_th:
-            _ = cap.set(cv2.CAP_PROP_POS_FRAMES, next_frame_id)
-            return self._read_bgr_frame(cap)
-        # Near the start there may be fewer than freq frames before next_frame_id.
-        start_pos = max(0, next_frame_id - self.freq + 1)
-        if current_cap_position != start_pos:
-            _ = cap.set(cv2.CAP_PROP_POS_FRAMES, start_pos)
-        ret, frame = False, None
-        for _ in range(next_frame_id - start_pos + 1):
-            ret, frame = self._read_bgr_frame(cap)
-            if not ret:
-                return False, None
-        return ret, frame
-
-    @staticmethod
-    def _read_bgr_frame(cap: cv2.VideoCapture) -> tuple[bool, BGRFrame | None]:
-        """
-        Read one frame from capture and narrow it to BGRFrame.
-
-        Parameters
-        ----------
-        cap : cv2.VideoCapture
-            OpenCV capture handle.
-
-        Returns
-        -------
-        tuple[bool, BGRFrame | None]
-            Success flag and validated BGR frame, or None on read failure.
-        """
-        ret, frame = cap.read()
-        if not ret:
-            return False, None
-        return True, as_bgr_frame(frame)
+        return read_next_frame
 
     def _next_from_queue(self) -> BGRFrame:
         """Get next frame from buffer. Used when use_queue is True."""
@@ -197,74 +130,24 @@ class VideoReader:
 
     def _next_from_cap(self) -> BGRFrame:
         """Get next frame from VideoCapture. Used when use_queue is False."""
-        if self._next_frame_id > self.total_frame:
+        item = self._cursor.read_next()
+        if item is None:
             raise StopIteration
-        ret, frame = self._frame_reader_function()
-        if frame is not None and ret:
-            self._last_cap_position = cap_position_after_read(self._next_frame_id)
-        self._next_frame_id += self.freq
-        # Prefer ret over total_frame; some files have incorrect frame count metadata.
-        if frame is None or not ret:
-            raise StopIteration
+        _, frame = item
         return frame
 
-    def _iterate_frames(
-        self,
-        cap: cv2.VideoCapture | None = None,
-    ) -> Iterator[tuple[int, BGRFrame]]:
+    def _iterate_frames(self) -> Iterator[tuple[int, BGRFrame]]:
         """
-        Yield (frame_id, frame). Uses cap if given.
-
-        Delegates "next valid frame" to _read_next_valid_frame; no branching on freq/freq_th here.
-
-        Parameters
-        ----------
-        cap : cv2.VideoCapture | None
-            The video capture object. If None, a new video capture object is created.
+        Yield (frame_id, frame) from self.cap, starting at iter_start_frame.
 
         Returns
         -------
         Iterator[tuple[int, BGRFrame]]
             An iterator yielding (frame_id, frame).
         """
-        own_cap = cap is None
-        if cap is None:
-            cap = cv2.VideoCapture(self.video_path)
-            if not cap.isOpened():
-                return
-        try:
-            total = (
-                self.total_frame
-                if not own_cap
-                else int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            )
-            next_id = self.iter_start_frame
-            cap_pos: int | None = None
-            # When total <= 0 (e.g. live stream), rely only on ret; otherwise use total as upper bound.
-            while total <= 0 or next_id <= total:
-                ret, frame = self._read_next_valid_frame(
-                    cap, next_id, current_cap_position=cap_pos
-                )
-                if not ret or frame is None:
-                    return
-                yield (next_id, frame)
-                cap_pos = cap_position_after_read(next_id)
-                next_id += self.freq
-        finally:
-            if own_cap:
-                cap.release()
-
-    def _create_frame_iterator_factory(
-        self,
-    ) -> Callable[[], Iterator[tuple[int, BGRFrame]]]:
-        """
-        Create a frame iterator factory.
-
-        Returns
-        -------
-        Callable[[], Iterator[tuple[int, BGRFrame]]]: A function that returns an iterator yielding (frame_id, frame).
-        """
-        return lambda: self._iterate_frames(self.cap)
+        cursor = FrameCursor(self._capture, self)
+        while (item := cursor.read_next()) is not None:
+            yield item
 
     def _stop_buffer(self) -> None:
         """Stop the frame buffer if used. No-op otherwise."""
@@ -277,7 +160,16 @@ class VideoReader:
         """Whether iteration has moved past the last frame."""
         if self._current_iterator is not None and not self.use_queue:
             return self._current_iterator.is_reach_end_of_video
-        return self._next_frame_id > self.total_frame
+        if self._buffer is not None:
+            # The producer reads ahead, so the end is told from the frames taken.
+            last_frame_id = self._current_frame_id_queue
+            next_frame_id = (
+                self.iter_start_frame
+                if last_frame_id is None
+                else last_frame_id + self.freq
+            )
+            return self._buffer.is_exhausted or 0 < self.total_frame <= next_frame_id
+        return self._cursor.is_at_end
 
     def extract_frame(
         self,
@@ -287,8 +179,9 @@ class VideoReader:
         Extract a specific frame from the video.
 
         When use_queue is True, uses a temporary VideoCapture so it is safe to call during iteration.
-        Otherwise, it seeks, or advances by read() when the target is within
-        EXTRACT_SEEK_THRESHOLD frames after the last extracted position.
+        Otherwise, it seeks, or reads on when the target is within
+        EXTRACT_SEEK_THRESHOLD frames after the position of the capture. Iteration
+        continues where it was afterwards.
 
         Parameters
         ----------
@@ -306,45 +199,19 @@ class VideoReader:
             If the frame could not be read.
         """
         if self.use_queue and self._buffer is not None and self._buffer.is_running():
-            cap = cv2.VideoCapture(self.video_path)
+            capture = PositionedCapture(cv2.VideoCapture(self.video_path))
             try:
-                _ = cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
-                ret, frame = self._read_bgr_frame(cap)
-                if not ret or frame is None:
-                    raise ValueError(
-                        f"Failed to read frame {frame_number} from {self.video_path}"
-                    )
-                return frame
+                frame = capture.read_at(frame_number)
             finally:
-                cap.release()
-        # When target is near current cap position, advance by read() to avoid slow seek.
-        if (
-            self._last_extract_position is not None
-            and frame_number >= self._last_extract_position
-        ):
-            delta = frame_number - self._last_extract_position
-            if delta <= EXTRACT_SEEK_THRESHOLD:
-                if delta > 0:
-                    advanced_frame: BGRFrame | None = None
-                    for _ in range(delta):
-                        ret, advanced_frame = self._read_bgr_frame(self.cap)
-                        if not ret or advanced_frame is None:
-                            raise ValueError(
-                                f"Failed to read frame {frame_number} from {self.video_path}"
-                            )
-                    if advanced_frame is None:
-                        raise ValueError(
-                            f"Failed to read frame {frame_number} from {self.video_path}"
-                        )
-                    self._last_extract_position = frame_number
-                    return advanced_frame
-        _ = self.cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
-        ret, frame = self._read_bgr_frame(self.cap)
-        if not ret or frame is None:
+                capture.release()
+        else:
+            frame = self._capture.read_at(
+                frame_number, max_read_distance=EXTRACT_SEEK_THRESHOLD - 1
+            )
+        if frame is None:
             raise ValueError(
                 f"Failed to read frame {frame_number} from {self.video_path}"
             )
-        self._last_extract_position = frame_number
         return frame
 
     def __iter__(self) -> Iterator[BGRFrame]:
@@ -363,7 +230,7 @@ class VideoReader:
         if self.use_queue:
             self._stop_buffer()
             self._buffer = FrameBuffer(
-                self._create_frame_iterator_factory(),
+                self._iterate_frames,
                 queue_size=self.queue_size,
             )
             self._buffer.start()
@@ -373,12 +240,7 @@ class VideoReader:
         # use_queue=False: return a dedicated iterator so nested loops are safe.
         # A previous iterator may still be in use by an outer loop, so it is not
         # released here; it releases its capture when garbage-collected.
-        self._current_iterator = VideoFrameIterator(
-            self,
-            lambda cap, next_frame_id, cap_pos: self._read_next_valid_frame(
-                cap, next_frame_id, current_cap_position=cap_pos
-            ),
-        )
+        self._current_iterator = VideoFrameIterator(self)
         return self._current_iterator
 
     def __len__(self) -> int:
@@ -386,7 +248,7 @@ class VideoReader:
         Return the total number of frames in the video.
 
         The count comes from the capture metadata and may be inaccurate for
-        some files; iteration ends on the read result, not on this count.
+        some files; iteration ends where a read fails.
 
         Returns
         -------
@@ -418,7 +280,9 @@ class VideoReader:
 
     def skip(self) -> None:
         """
-        Advance past the current frame without decoding it.
+        Advance past the next frame without decoding it.
+
+        Relies on `total_frame` up to that count, and tries to read beyond it.
 
         Only cheaper than decoding when `use_queue` is False: the background
         prefetch buffer decodes ahead of consumption regardless of whether
@@ -435,9 +299,8 @@ class VideoReader:
         if self._current_iterator is not None:
             self._current_iterator.skip()
             return
-        if self._next_frame_id > self.total_frame:
+        if not self._cursor.skip():
             raise StopIteration
-        self._next_frame_id += self.freq
 
     def release(self) -> None:
         """
@@ -447,7 +310,7 @@ class VideoReader:
         if self._current_iterator is not None:
             self._current_iterator.release()
             self._current_iterator = None
-        self.cap.release()
+        self._capture.release()
 
     @property
     def frame_id(self) -> int:

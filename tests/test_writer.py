@@ -57,3 +57,48 @@ def test_timestamp_overlay_does_not_modify_input(tmp_path: Path) -> None:
     with VideoWriter(str(tmp_path / "output.mp4"), params) as writer:
         writer.write(frame)
     assert not frame.any()
+
+
+@pytest.mark.parametrize("codec", list(VideoCodec))
+def test_fourcc_holds_the_codec_name_in_reading_order(codec: VideoCodec) -> None:
+    assert codec.fourcc.to_bytes(4, "little").decode("ascii") == codec.value
+
+
+def test_video_keeps_the_frame_rate_and_codec(tmp_path: Path) -> None:
+    path = tmp_path / "output.avi"
+    params = VideoWriterParameters(fps=12, codec=VideoCodec.MJPG)
+    with VideoWriter(str(path), params) as writer:
+        writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+    capture = cv2.VideoCapture(str(path))
+    assert capture.get(cv2.CAP_PROP_FPS) == 12
+    assert int(capture.get(cv2.CAP_PROP_FOURCC)) == VideoCodec.MJPG.fourcc
+    capture.release()
+
+
+@pytest.mark.parametrize("is_timestamp_enabled", [True, False])
+def test_timestamp_is_drawn_only_when_enabled(
+    tmp_path: Path, is_timestamp_enabled: bool
+) -> None:
+    path = tmp_path / "deeply" / "nested" / "output.avi"
+    params = VideoWriterParameters(
+        codec=VideoCodec.MJPG, is_timestamp_enabled=is_timestamp_enabled
+    )
+    with VideoWriter(str(path), params) as writer:
+        writer.write(np.zeros((80, 160, 3), dtype=np.uint8))
+    with VideoReader(str(path)) as reader:
+        frame = reader.extract_frame(0)
+    # The white text stands on the baseline 40 pixels below the top.
+    assert bool(np.any(frame[20:45] > 200)) == is_timestamp_enabled
+    assert np.all(frame[60:] < 50)
+
+
+@pytest.mark.parametrize("level", [0, 128, 255])
+def test_timestamp_is_readable_on_any_background(tmp_path: Path, level: int) -> None:
+    path = tmp_path / "output.avi"
+    params = VideoWriterParameters(codec=VideoCodec.MJPG, is_timestamp_enabled=True)
+    with VideoWriter(str(path), params) as writer:
+        writer.write(np.full((80, 200, 3), level, dtype=np.uint8))
+    with VideoReader(str(path)) as reader:
+        text = reader.extract_frame(0)[20:45]
+    assert text.max() > 200
+    assert text.min() < 55
